@@ -1,5 +1,5 @@
----------------------------- MODULE MutantGossipNewestWins ----------------------------
+---------------------------- MODULE MutantMembershipNewestWins ----------------------------
 (* Broken on purpose: the entry received last wins, whatever its incarnation. *)
-EXTENDS Gossip
+EXTENDS Membership
 NewestWins(a, b) == b
 =============================================================================

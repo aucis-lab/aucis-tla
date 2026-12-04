@@ -33,7 +33,7 @@ mutants:
     done
     exit $failed
 
-# Check one model or mutant and show its output, for example: just model gossip MCGossip
+# Check one model or mutant and show its output, for example: just model membership MCMembership
 model dir name:
     cd spec/{{dir}} && tlc -workers auto -metadir "$PWD/../../.tlc/{{name}}" -config "{{name}}.cfg" "{{name}}.tla"
 

@@ -1,6 +1,6 @@
--------------------------------- MODULE Gossip --------------------------------
+-------------------------------- MODULE Membership --------------------------------
 (***************************************************************************)
-(* Gossip membership for the Aucis director cluster.                       *)
+(* Membership of the Aucis director cluster, kept by gossip.                       *)
 (*                                                                         *)
 (* SYSTEM MODEL                                                            *)
 (*                                                                         *)

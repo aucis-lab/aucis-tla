@@ -1,4 +1,4 @@
----------------------------- MODULE BugGossipAliveWins ----------------------------
+---------------------------- MODULE MutantGossipAliveWins ----------------------------
 (* Broken on purpose: for the same incarnation, alive beats suspect and dead,  *)
 (* so a stale "alive" keeps overwriting suspicions of a crashed server.        *)
 EXTENDS Gossip

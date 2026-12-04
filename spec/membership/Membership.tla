@@ -25,11 +25,17 @@
 (* ABSTRACTION                                                             *)
 (*                                                                         *)
 (* An eventually perfect failure detector, class <>P, that also agrees.   *)
-(* After some time, for every correct process p and every member q:       *)
-(*   - Strong completeness: if q is crashed, p sees q as dead.            *)
-(*   - Eventual strong accuracy: if q is up, p sees q's current           *)
-(*     incarnation as alive.                                              *)
-(*   - Agreement: all correct processes have the same view.               *)
+(* Each process p_i outputs a set Suspected(p_i). As defined by Raynal,   *)
+(* after Chandra and Toueg:                                               *)
+(*   - Strong completeness: eventually every crashed process is           *)
+(*     permanently suspected by every correct process.                    *)
+(*   - Eventual strong accuracy: eventually no correct process is         *)
+(*     suspected by any correct process.                                  *)
+(* And, beyond <>P:                                                        *)
+(*   - Eventual agreement: eventually all correct processes have the      *)
+(*     same view, including each other's current incarnation.             *)
+(* A process is correct if it never crashes. In a finite model, the       *)
+(* correct processes are those running once crashes have stopped.         *)
 (* Gossip also spreads the highest ballot counter heard of, as a hint.    *)
 (*                                                                         *)
 (* Gossip is only ever a hint. Aucis never relies on it for safety: a     *)
@@ -54,133 +60,161 @@
 (* PROPERTIES                                                              *)
 (*                                                                         *)
 (* Safety: NoFabrication, SelfCurrent and MonotoneViews.                  *)
-(* Liveness: Convergence, under Fairness.                                 *)
+(* Liveness: StrongCompleteness, EventualStrongAccuracy and             *)
+(* EventualAgreement, under Fairness.                                     *)
 (***************************************************************************)
 EXTENDS Naturals
 
 CONSTANTS Members,             \* member ids
-          MaxInc,              \* highest incarnation, a model bound
+          MaxIncarnation,      \* highest incarnation, a model bound
           MaxCrashes,          \* crashes allowed, a model bound
           MaxFalseSuspicions,  \* suspicions of a running process allowed
           MaxBallot            \* highest ballot counter, a model bound
 
 \* Every crash, restart or false suspicion costs at most one incarnation.
-ASSUME MaxInc >= 1 + MaxCrashes + MaxFalseSuspicions
+ASSUME MaxIncarnation >= 1 + MaxCrashes + MaxFalseSuspicions
 
 ALIVE   == "alive"
 SUSPECT == "suspect"
 DEAD    == "dead"
 Statuses == {ALIVE, SUSPECT, DEAD}
 
-Rank(st) == CASE st = ALIVE   -> 0
-              [] st = SUSPECT -> 1
-              [] st = DEAD    -> 2
+Rank(status) == CASE status = ALIVE   -> 0
+                  [] status = SUSPECT -> 1
+                  [] status = DEAD    -> 2
 
-Entry == [inc: 0..MaxInc, status: Statuses]
+Entry == [incarnation: 0..MaxIncarnation, status: Statuses]
 
-\* a is strictly newer than b
-Newer(a, b) == \/ a.inc > b.inc
-               \/ a.inc = b.inc /\ Rank(a.status) > Rank(b.status)
+\* candidate is strictly newer than current
+Newer(candidate, current) ==
+    \/ candidate.incarnation > current.incarnation
+    \/ /\ candidate.incarnation = current.incarnation
+       /\ Rank(candidate.status) > Rank(current.status)
 
-AtLeast(a, b) == a = b \/ Newer(a, b)
+AtLeast(candidate, current) == candidate = current \/ Newer(candidate, current)
 
-MergeEntry(a, b) == IF Newer(b, a) THEN b ELSE a
+MergeEntry(local, received) == IF Newer(received, local) THEN received ELSE local
 
-Merge(v, w) == [q \in Members |-> MergeEntry(v[q], w[q])]
+Merge(localView, receivedView) ==
+    [peer \in Members |-> MergeEntry(localView[peer], receivedView[peer])]
 
-Max(a, b) == IF a >= b THEN a ELSE b
+Max(first, second) == IF first >= second THEN first ELSE second
 
-VARIABLES up,          \* members whose current process is running
-          inc,         \* inc[s]: the incarnation of s's current process
-          view,        \* view[s][q]: what s's process knows about q
-          ballot,      \* ballot[s]: highest ballot counter s has heard of
-          crashes,     \* crashes so far
-          falseSusp    \* false suspicions so far
+VARIABLES running,          \* members whose current process is running
+          incarnation,      \* incarnation[member]: the incarnation of its current process
+          view,             \* view[member][peer]: what member's process knows about peer
+          highestBallot,    \* highestBallot[member]: highest ballot counter it has heard of
+          crashes,          \* crashes so far
+          falseSuspicions   \* false suspicions so far
 
-vars == <<up, inc, view, ballot, crashes, falseSusp>>
+vars == <<running, incarnation, view, highestBallot, crashes, falseSuspicions>>
 
-TypeOK == /\ up \subseteq Members
-          /\ inc \in [Members -> 1..MaxInc]
+TypeOK == /\ running \subseteq Members
+          /\ incarnation \in [Members -> 1..MaxIncarnation]
           /\ view \in [Members -> [Members -> Entry]]
-          /\ ballot \in [Members -> 0..MaxBallot]
+          /\ highestBallot \in [Members -> 0..MaxBallot]
           /\ crashes \in 0..MaxCrashes
-          /\ falseSusp \in 0..MaxFalseSuspicions
+          /\ falseSuspicions \in 0..MaxFalseSuspicions
 
-Init == /\ up = Members
-        /\ inc = [s \in Members |-> 1]
-        /\ view = [s \in Members |-> [q \in Members |-> [inc |-> 1, status |-> ALIVE]]]
-        /\ ballot = [s \in Members |-> 0]
+Init == /\ running = Members
+        /\ incarnation = [member \in Members |-> 1]
+        /\ view = [member \in Members |->
+                     [peer \in Members |-> [incarnation |-> 1, status |-> ALIVE]]]
+        /\ highestBallot = [member \in Members |-> 0]
         /\ crashes = 0
-        /\ falseSusp = 0
+        /\ falseSuspicions = 0
 
 -----------------------------------------------------------------------------
 (* Actions *)
 
-\* A suspicion is false if q's process that s knows about is still running.
-IsFalseSuspicion(s, q) == q \in up /\ view[s][q].inc = inc[q]
+\* A suspicion is false if the process of peer that member knows about is still running.
+IsFalseSuspicion(member, peer) ==
+    /\ peer \in running
+    /\ view[member][peer].incarnation = incarnation[peer]
 
-Suspect(s, q) == /\ s \in up
-                 /\ q # s
-                 /\ view[s][q].status = ALIVE
-                 /\ IsFalseSuspicion(s, q) => falseSusp < MaxFalseSuspicions
-                 /\ falseSusp' = IF IsFalseSuspicion(s, q) THEN falseSusp + 1 ELSE falseSusp
-                 /\ view' = [view EXCEPT ![s][q].status = SUSPECT]
-                 /\ UNCHANGED <<up, inc, ballot, crashes>>
+Suspect(member, peer) ==
+    /\ member \in running
+    /\ peer # member
+    /\ view[member][peer].status = ALIVE
+    /\ IsFalseSuspicion(member, peer) => falseSuspicions < MaxFalseSuspicions
+    /\ falseSuspicions' = IF IsFalseSuspicion(member, peer)
+                          THEN falseSuspicions + 1
+                          ELSE falseSuspicions
+    /\ view' = [view EXCEPT ![member][peer].status = SUSPECT]
+    /\ UNCHANGED <<running, incarnation, highestBallot, crashes>>
 
-\* A suspicion that is true: q's known process has crashed or was replaced.
-SuspectAccurately(s, q) == Suspect(s, q) /\ ~IsFalseSuspicion(s, q)
+\* A suspicion that is true: the known process of peer has crashed or was replaced.
+SuspectAccurately(member, peer) ==
+    Suspect(member, peer) /\ ~IsFalseSuspicion(member, peer)
 
-DeclareDead(s, q) == /\ s \in up
-                     /\ view[s][q].status = SUSPECT
-                     /\ view' = [view EXCEPT ![s][q].status = DEAD]
-                     /\ UNCHANGED <<up, inc, ballot, crashes, falseSusp>>
+DeclareDead(member, peer) ==
+    /\ member \in running
+    /\ view[member][peer].status = SUSPECT
+    /\ view' = [view EXCEPT ![member][peer].status = DEAD]
+    /\ UNCHANGED <<running, incarnation, highestBallot, crashes, falseSuspicions>>
 
-Refute(s) == /\ s \in up
-             /\ view[s][s].status # ALIVE
-             /\ inc[s] < MaxInc
-             /\ inc' = [inc EXCEPT ![s] = @ + 1]
-             /\ view' = [view EXCEPT ![s][s] = [inc |-> inc[s] + 1, status |-> ALIVE]]
-             /\ UNCHANGED <<up, ballot, crashes, falseSusp>>
+Refute(member) ==
+    /\ member \in running
+    /\ view[member][member].status # ALIVE
+    /\ incarnation[member] < MaxIncarnation
+    /\ incarnation' = [incarnation EXCEPT ![member] = @ + 1]
+    /\ view' = [view EXCEPT ![member][member] =
+                  [incarnation |-> incarnation[member] + 1, status |-> ALIVE]]
+    /\ UNCHANGED <<running, highestBallot, crashes, falseSuspicions>>
 
-Exchange(s, q) == /\ s \in up
-                  /\ q \in up
-                  /\ s # q
-                  /\ view' = [view EXCEPT ![q] = Merge(view[q], view[s])]
-                  /\ ballot' = [ballot EXCEPT ![q] = Max(ballot[q], ballot[s])]
-                  /\ UNCHANGED <<up, inc, crashes, falseSusp>>
+Exchange(sender, receiver) ==
+    /\ sender \in running
+    /\ receiver \in running
+    /\ sender # receiver
+    /\ view' = [view EXCEPT ![receiver] = Merge(view[receiver], view[sender])]
+    /\ highestBallot' = [highestBallot EXCEPT
+                           ![receiver] = Max(highestBallot[receiver], highestBallot[sender])]
+    /\ UNCHANGED <<running, incarnation, crashes, falseSuspicions>>
 
-RaiseBallot(s) == /\ s \in up
-                  /\ ballot[s] < MaxBallot
-                  /\ ballot' = [ballot EXCEPT ![s] = @ + 1]
-                  /\ UNCHANGED <<up, inc, view, crashes, falseSusp>>
+RaiseBallot(member) ==
+    /\ member \in running
+    /\ highestBallot[member] < MaxBallot
+    /\ highestBallot' = [highestBallot EXCEPT ![member] = @ + 1]
+    /\ UNCHANGED <<running, incarnation, view, crashes, falseSuspicions>>
 
-Crash(s) == /\ s \in up
-            /\ crashes < MaxCrashes
-            /\ up' = up \ {s}
-            /\ crashes' = crashes + 1
-            /\ UNCHANGED <<inc, view, ballot, falseSusp>>
+Crash(member) ==
+    /\ member \in running
+    /\ crashes < MaxCrashes
+    /\ running' = running \ {member}
+    /\ crashes' = crashes + 1
+    /\ UNCHANGED <<incarnation, view, highestBallot, falseSuspicions>>
 
-Restart(s) == /\ s \notin up
-              /\ inc[s] < MaxInc
-              /\ up' = up \cup {s}
-              /\ inc' = [inc EXCEPT ![s] = @ + 1]
-              /\ view' = [view EXCEPT ![s] =
-                            [q \in Members |-> IF q = s
-                                               THEN [inc |-> inc[s] + 1, status |-> ALIVE]
-                                               ELSE [inc |-> 0, status |-> ALIVE]]]
-              /\ ballot' = [ballot EXCEPT ![s] = 0]
-              /\ UNCHANGED <<crashes, falseSusp>>
+Restart(member) ==
+    /\ member \notin running
+    /\ incarnation[member] < MaxIncarnation
+    /\ running' = running \cup {member}
+    /\ incarnation' = [incarnation EXCEPT ![member] = @ + 1]
+    /\ view' = [view EXCEPT ![member] =
+                  [peer \in Members |->
+                     IF peer = member
+                     THEN [incarnation |-> incarnation[member] + 1, status |-> ALIVE]
+                     ELSE [incarnation |-> 0, status |-> ALIVE]]]
+    /\ highestBallot' = [highestBallot EXCEPT ![member] = 0]
+    /\ UNCHANGED <<crashes, falseSuspicions>>
 
-Next == \/ \E s, q \in Members : Suspect(s, q) \/ DeclareDead(s, q) \/ Exchange(s, q)
-        \/ \E s \in Members : Refute(s) \/ RaiseBallot(s) \/ Crash(s) \/ Restart(s)
+Next == \/ \E member, peer \in Members :
+              \/ Suspect(member, peer)
+              \/ DeclareDead(member, peer)
+              \/ Exchange(member, peer)
+        \/ \E member \in Members :
+              \/ Refute(member)
+              \/ RaiseBallot(member)
+              \/ Crash(member)
+              \/ Restart(member)
 
 (* Fair-lossy channels and eventual synchrony: between running processes,  *)
 (* exchanges keep happening; crashed processes are eventually suspected;   *)
 (* suspicions are eventually settled; suspected processes eventually refute.*)
-Fairness == /\ \A s, q \in Members : /\ WF_vars(Exchange(s, q))
-                                     /\ WF_vars(SuspectAccurately(s, q))
-                                     /\ WF_vars(DeclareDead(s, q))
-            /\ \A s \in Members : WF_vars(Refute(s))
+Fairness == /\ \A member, peer \in Members :
+                  /\ WF_vars(Exchange(member, peer))
+                  /\ WF_vars(SuspectAccurately(member, peer))
+                  /\ WF_vars(DeclareDead(member, peer))
+            /\ \A member \in Members : WF_vars(Refute(member))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -188,26 +222,37 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* Safety *)
 
 \* Nobody knows of an incarnation that has not started.
-NoFabrication == \A s, q \in Members : view[s][q].inc <= inc[q]
+NoFabrication == \A member, peer \in Members :
+                   view[member][peer].incarnation <= incarnation[peer]
 
 \* A running process knows its own incarnation.
-SelfCurrent == \A s \in up : view[s][s].inc = inc[s]
+SelfCurrent == \A member \in running :
+                 view[member][member].incarnation = incarnation[member]
 
 \* Within one process, knowledge only grows: no entry goes back to an older one.
-MonotoneViews == [][\A s, q \in Members :
-                      (s \in up /\ s \in up' /\ inc'[s] = inc[s])
-                        => AtLeast(view'[s][q], view[s][q])]_vars
+MonotoneViews ==
+    [][\A member, peer \in Members :
+          (/\ member \in running
+           /\ member \in running'
+           /\ incarnation'[member] = incarnation[member])
+            => AtLeast(view'[member][peer], view[member][peer])]_vars
 
 -----------------------------------------------------------------------------
-(* Liveness *)
+(* Liveness: the failure detector properties *)
 
-Agreement == /\ \A s, t \in up : view[s] = view[t]
-             /\ \A s, t \in up : ballot[s] = ballot[t]
+\* The output of the failure detector at member: the peers it does not see alive.
+Suspected(member) == {peer \in Members : view[member][peer].status # ALIVE}
 
-Accuracy == \A s, q \in up : view[s][q] = [inc |-> inc[q], status |-> ALIVE]
+\* The correct processes, once crashes have stopped.
+Correct == running
 
-Completeness == \A s \in up : \A q \in Members \ up : view[s][q].status = DEAD
+StrongCompleteness ==
+    <>[](\A member \in Correct : (Members \ running) \subseteq Suspected(member))
 
-\* Once crashes and false suspicions stop, all correct processes converge.
-Convergence == <>[](Agreement /\ Accuracy /\ Completeness)
+EventualStrongAccuracy ==
+    <>[](\A member \in Correct : Correct \cap Suspected(member) = {})
+
+EventualAgreement ==
+    <>[](/\ \A member, other \in Correct : view[member] = view[other]
+         /\ \A member, other \in Correct : highestBallot[member] = highestBallot[other])
 =============================================================================

@@ -4,9 +4,9 @@
 (*                                                                         *)
 (* SYSTEM MODEL                                                            *)
 (*                                                                         *)
-(* A set Servers of n servers. A server runs as a sequence of processes,   *)
+(* A set Members of n members. A member runs as a sequence of processes,   *)
 (* one per incarnation: a process that crashes never takes another step,  *)
-(* and a restarted server is a new process with a higher incarnation. So  *)
+(* and a restarted member is a new process with a higher incarnation. So  *)
 (* each process is crash-stop, and the model is CAMP_n[...] with a bound   *)
 (* on crashes and restarts.                                                *)
 (*                                                                         *)
@@ -25,7 +25,7 @@
 (* ABSTRACTION                                                             *)
 (*                                                                         *)
 (* An eventually perfect failure detector, class <>P, that also agrees.   *)
-(* After some time, for every correct process p and every server q:       *)
+(* After some time, for every correct process p and every member q:       *)
 (*   - Strong completeness: if q is crashed, p sees q as dead.            *)
 (*   - Eventual strong accuracy: if q is up, p sees q's current           *)
 (*     incarnation as alive.                                              *)
@@ -37,19 +37,19 @@
 (*                                                                         *)
 (* ALGORITHM                                                               *)
 (*                                                                         *)
-(* Each server keeps a view: for every server, an entry (incarnation,     *)
+(* Each member keeps a view: for every member, an entry (incarnation,     *)
 (* status) with status alive, suspect or dead. Entries are ordered: a     *)
 (* higher incarnation is newer; for the same incarnation, dead is newer   *)
 (* than suspect, which is newer than alive. Merging keeps the newer       *)
 (* entry, so it is commutative, associative and idempotent.               *)
-(*   - Suspect: a process may suspect any server it sees alive. A false   *)
+(*   - Suspect: a process may suspect any member it sees alive. A false   *)
 (*     suspicion, of a process that is running, is allowed but finite.   *)
-(*   - DeclareDead: a suspected server may be declared dead.              *)
+(*   - DeclareDead: a suspected member may be declared dead.              *)
 (*   - Refute: a process that learns it is suspected or dead rejoins with *)
 (*     a higher incarnation. It is then a new process.                    *)
 (*   - Exchange: one process merges another's view into its own.          *)
 (*   - Crash and Restart: a restart is a new process with a higher        *)
-(*     incarnation, which knows nothing about the other servers.          *)
+(*     incarnation, which knows nothing about the other members.          *)
 (*                                                                         *)
 (* PROPERTIES                                                              *)
 (*                                                                         *)
@@ -58,7 +58,7 @@
 (***************************************************************************)
 EXTENDS Naturals
 
-CONSTANTS Servers,             \* server ids
+CONSTANTS Members,             \* member ids
           MaxInc,              \* highest incarnation, a model bound
           MaxCrashes,          \* crashes allowed, a model bound
           MaxFalseSuspicions,  \* suspicions of a running process allowed
@@ -86,11 +86,11 @@ AtLeast(a, b) == a = b \/ Newer(a, b)
 
 MergeEntry(a, b) == IF Newer(b, a) THEN b ELSE a
 
-Merge(v, w) == [q \in Servers |-> MergeEntry(v[q], w[q])]
+Merge(v, w) == [q \in Members |-> MergeEntry(v[q], w[q])]
 
 Max(a, b) == IF a >= b THEN a ELSE b
 
-VARIABLES up,          \* servers whose current process is running
+VARIABLES up,          \* members whose current process is running
           inc,         \* inc[s]: the incarnation of s's current process
           view,        \* view[s][q]: what s's process knows about q
           ballot,      \* ballot[s]: highest ballot counter s has heard of
@@ -99,17 +99,17 @@ VARIABLES up,          \* servers whose current process is running
 
 vars == <<up, inc, view, ballot, crashes, falseSusp>>
 
-TypeOK == /\ up \subseteq Servers
-          /\ inc \in [Servers -> 1..MaxInc]
-          /\ view \in [Servers -> [Servers -> Entry]]
-          /\ ballot \in [Servers -> 0..MaxBallot]
+TypeOK == /\ up \subseteq Members
+          /\ inc \in [Members -> 1..MaxInc]
+          /\ view \in [Members -> [Members -> Entry]]
+          /\ ballot \in [Members -> 0..MaxBallot]
           /\ crashes \in 0..MaxCrashes
           /\ falseSusp \in 0..MaxFalseSuspicions
 
-Init == /\ up = Servers
-        /\ inc = [s \in Servers |-> 1]
-        /\ view = [s \in Servers |-> [q \in Servers |-> [inc |-> 1, status |-> ALIVE]]]
-        /\ ballot = [s \in Servers |-> 0]
+Init == /\ up = Members
+        /\ inc = [s \in Members |-> 1]
+        /\ view = [s \in Members |-> [q \in Members |-> [inc |-> 1, status |-> ALIVE]]]
+        /\ ballot = [s \in Members |-> 0]
         /\ crashes = 0
         /\ falseSusp = 0
 
@@ -165,22 +165,22 @@ Restart(s) == /\ s \notin up
               /\ up' = up \cup {s}
               /\ inc' = [inc EXCEPT ![s] = @ + 1]
               /\ view' = [view EXCEPT ![s] =
-                            [q \in Servers |-> IF q = s
+                            [q \in Members |-> IF q = s
                                                THEN [inc |-> inc[s] + 1, status |-> ALIVE]
                                                ELSE [inc |-> 0, status |-> ALIVE]]]
               /\ ballot' = [ballot EXCEPT ![s] = 0]
               /\ UNCHANGED <<crashes, falseSusp>>
 
-Next == \/ \E s, q \in Servers : Suspect(s, q) \/ DeclareDead(s, q) \/ Exchange(s, q)
-        \/ \E s \in Servers : Refute(s) \/ RaiseBallot(s) \/ Crash(s) \/ Restart(s)
+Next == \/ \E s, q \in Members : Suspect(s, q) \/ DeclareDead(s, q) \/ Exchange(s, q)
+        \/ \E s \in Members : Refute(s) \/ RaiseBallot(s) \/ Crash(s) \/ Restart(s)
 
 (* Fair-lossy channels and eventual synchrony: between running processes,  *)
 (* exchanges keep happening; crashed processes are eventually suspected;   *)
 (* suspicions are eventually settled; suspected processes eventually refute.*)
-Fairness == /\ \A s, q \in Servers : /\ WF_vars(Exchange(s, q))
+Fairness == /\ \A s, q \in Members : /\ WF_vars(Exchange(s, q))
                                      /\ WF_vars(SuspectAccurately(s, q))
                                      /\ WF_vars(DeclareDead(s, q))
-            /\ \A s \in Servers : WF_vars(Refute(s))
+            /\ \A s \in Members : WF_vars(Refute(s))
 
 Spec == Init /\ [][Next]_vars /\ Fairness
 
@@ -188,13 +188,13 @@ Spec == Init /\ [][Next]_vars /\ Fairness
 (* Safety *)
 
 \* Nobody knows of an incarnation that has not started.
-NoFabrication == \A s, q \in Servers : view[s][q].inc <= inc[q]
+NoFabrication == \A s, q \in Members : view[s][q].inc <= inc[q]
 
 \* A running process knows its own incarnation.
 SelfCurrent == \A s \in up : view[s][s].inc = inc[s]
 
 \* Within one process, knowledge only grows: no entry goes back to an older one.
-MonotoneViews == [][\A s, q \in Servers :
+MonotoneViews == [][\A s, q \in Members :
                       (s \in up /\ s \in up' /\ inc'[s] = inc[s])
                         => AtLeast(view'[s][q], view[s][q])]_vars
 
@@ -206,7 +206,7 @@ Agreement == /\ \A s, t \in up : view[s] = view[t]
 
 Accuracy == \A s, q \in up : view[s][q] = [inc |-> inc[q], status |-> ALIVE]
 
-Completeness == \A s \in up : \A q \in Servers \ up : view[s][q].status = DEAD
+Completeness == \A s \in up : \A q \in Members \ up : view[s][q].status = DEAD
 
 \* Once crashes and false suspicions stop, all correct processes converge.
 Convergence == <>[](Agreement /\ Accuracy /\ Completeness)

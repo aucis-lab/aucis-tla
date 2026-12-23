@@ -8,6 +8,11 @@ TLA+ specifications of the [Aucis](https://github.com/aucis-lab/aucis) protocols
   - `MC<Name>.tla` and `.cfg`: a model with bounds. It must pass.
   - `mutants/Mutant<Name><Mistake>.tla` and `.cfg`: the specification broken on purpose. It must be caught, which shows the checks can find that mistake.
 
+## Specifications
+
+- [Membership](spec/membership/Membership.tla): which directors are alive, kept by gossip. A hint only.
+- [CASPaxos](spec/caspaxos/CASPaxos.tla): the director cluster's state store, a linearizable register per key.
+
 ## Development
 
 Run `nix develop` for a shell with TLC and `just`.
